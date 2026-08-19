@@ -1,0 +1,429 @@
+Projeto Arquitetural e Técnico Completo: ERP Omnichannel para Varejo e Distribuição1. Visão Geral da Arquitetura e Ecossistema (PHP 8.4 + Hostoo)O sistema foi modelado para suportar operações de alta frequência em mercados, distribuidoras e comércio geral, operando em uma infraestrutura baseada em PHP 8.4 FPM e MySQL Remoto hospedados na Hostoo.                   ┌────────────────────────────────────────────────────────┐
+                   │             Hostoo Cloud (PHP 8.4 FPM)                 │
+                   │  - Core ERP Admin  - API REST/GraphQL                  │
+                   │  - Server-Sent Events (SSE) - Redis Cache/Queues       │
+                   └───────────────┬──────────────────────┬─────────────────┘
+                                   │                      │
+       ┌───────────────────────────┼──────────────────────┼───────────────────────────┐
+       │                           │                      │                           │
+┌──────┴───────────┐     ┌─────────┴─────────┐  ┌─────────┴─────────┐     ┌───────────┴───────┐
+│  Painel Admin    │     │  PDV / Checkout   │  │  App Entregador  │     │   Site Delivery   │
+│ (Blade + Alpine) │     │ (PWA + Local Agent│  │ (PWA Mobile)     │     │  (Light / Dark)   │
+│                  │     │  IndexedDB/Dexie) │  │                  │     │                   │
+└──────────────────┘     └───────────────────┘  └──────────────────┘     └───────────────────┘
+Estratégia para Mitigação de Latência de Banco de Dados RemotoPara garantir performance ágil mesmo com conexões remotas de $30\text{ ms}$ a $80\text{ ms}$ de RTT (Round Trip Time):Sincronização em Lote (Batch Sync): O PDV não faz requisições síncronas ao MySQL a cada bip do leitor de código de barras. Todas as operações rodam localmente no navegador e são sincronizadas em background via pacotes JSON compactados.Cache de Segunda Camada (Redis / Memcached): Consultas pesadas de relatórios, curvas ABC, tabelas de preço e cadastros de produtos são mantidas em cache de memória na Hostoo com invalidação baseada em tags.Carregamento Preguiçoso Nativo (Lazy Objects do PHP 8.4): Instanciação de agregados fiscais, regras tributárias complexas e dados financeiros pesados apenas quando os atributos forem explicitamente acessados pela aplicação.2. As 4 Interfaces do Sistema1. Painel de Controle Administrativo (Web)Stack: PHP 8.4 + Laravel/Symfony Core + Blade + Alpine.js + Tailwind CSS.Função Principal: Centralização de cadastros, controle financeiro, gestão fiscal, auditoria e inteligência de negócios.2. PDV & Central de Delivery (Caixa Desktop/Web)Stack: Single Page Application (PWA) em HTML5/JS (Dexie.js / IndexedDB) comunicando-se com um Agente Local em background (localhost:9100 via Go/PHP Desktop/Node).Agente Local (Hardware Bridge): Responsável por ler portas seriais RS-232 (Balanças de checkout como Toledo, Filizola e Elgin), acionar guilhotinas de impressoras térmicas ESC/POS e comunicar-se com PinPads para TEF (Sitef/Cappta).Kanban de Delivery: Tela unificada para aprovar pedidos, enviar para a cozinha/separação, chamar entregador e acompanhar a rota em tempo real.3. Portal de Delivery do Cliente (Web / PWA)Stack: Alpine.js + Tailwind CSS com chaveamento nativo de tema (Light / Dark Mode) salvo em localStorage e adaptado à preferência de cores do sistema do usuário (prefers-color-scheme).Sincronização de Estoque: Atualização instantânea via Server-Sent Events (SSE) servidos diretamente pelo PHP 8.4, bloqueando itens em tempo real assim que o último item for vendido no caixa físico.4. App do Entregador (Mobile / PWA)Stack: PWA otimizado para dispositivos móveis com suporte a geolocalização e funcionamento offline em zonas de sombra de sinal celular.Confirmação de Entrega: Validação via PIN de 4 dígitos gerado pelo pedido do cliente ou upload de foto da assinatura/comprovante do recebedor.3. Detalhamento de Módulos, Submódulos e Funções do ERPMódulo 1: Gestão de Estoque e SuprimentosSubmódulo 1.1: Cadastro e Catálogo UnificadoFunções:Gestão de variações de produto (Sabor, Cor, Tamanho, Voltagem).Múltiplos códigos de barras por produto (EAN-13, EAN-14, ITF-14, Código Interno, Código do Fornecedor).Associação multinível: Categoria, Subcategoria, Marca e Linha de Produtos.Tabela de preços diferenciada: Varejo, Atacado por quantidade, Preço de Promoção e Preço Delivery.Submódulo 1.2: Conversão e Fator de EmbalagensFunções:Válvula de conversão automática (Ex: Caixa c/ 24 unidades desmembrada em 24 unidades individuais na entrada).Cálculo automático do custo unitário fracionado com rateio de frete e impostos.Impressão de etiquetas de gôndola com preço por unidade padrão (ex: Preço por $100\text{ g}$ ou por $\text{kg}$).Submódulo 1.3: Controle de Lotes e Validades (FEFO/FIFO)Funções:Apontamento de número do lote e data de expiração na entrada por XML ou manual.Alertas visuais e relatórios de produtos próximos ao vencimento ($30$, $15$ e $7$ dias).Automação de liquidação: Sugestão de desconto para produtos perto de vencer.Submódulo 1.4: Gestão de Perdas, Avarias e Consumo InternoFunções:Lançamento de baixas motivadas: Avaria de transporte, Vencimento, Degustação, Furto/Quebra ou Consumo da Loja.Emissão de Nota Fiscal de Perda/Descarte conforme legislação estadual.Indicadores de índice de perda em relação ao faturamento bruto.Submódulo 1.5: Inventário e Coleta de EstoqueFunções:Inventário rotativo por categoria ou geral com bloqueio opcional de vendas.Interface para coletores de dados e leitura contínua via PWA mobile.Relatório de divergências entre estoque contábil x estoque físico com ajuste automático aprovado por supervisor.Submódulo 1.6: Compras e Sugestão de RecomposiçãoFunções:Cálculo de Ponto de Pedido (Estoque Mínimo + Tempo de Reposição do Fornecedor).Sugestão de compras baseada na Curva ABC e média de vendas dos últimos $N$ dias.Emissão de Pedido de Compra e envio automatizado de PDF por e-mail/WhatsApp ao fornecedor.Módulo 2: Gestão Financeira e ControladoriaSubmódulo 2.1: Contas a PagarFunções:Agendamento de títulos via importação de XML da NF-e de fornecedor.Suporte a pagamentos parciais, retenções na fonte (PIS/COFINS/CSLL/IRRF) e aplicação de juros/descontos.Emissão de autorização de pagamento por alçada de gerência.Submódulo 2.2: Contas a Receber e Crediário (Carnê/Convênio)Funções:Gestão de vendas faturadas, boletos e crediário próprio (Caderneta/Carnê).Limite de crédito personalizável por cliente com bloqueio automático em caso de inadimplência.Régua de cobrança automatizada com envio de lembretes via WhatsApp Webhook.Submódulo 2.3: Fluxo de Caixa Diário e ProjetadoFunções:Visão consolidada em tempo real de entradas, saídas e previsões para os próximos $30/60/90$ dias.Análise de saldo disponível x compromissos assumidos.Submódulo 2.4: DRE Gerencial (Demonstrativo do Resultado do Exercício)Funções:Apuração por Regime de Caixa e Regime de Competência.Detalhamento de Receita Bruta, Deduções, Custos das Mercadorias Vendidas (CMV), Margem de Contribuição, Despesas Operacionais e EBITDA.Filtro do DRE por centro de custo, filial ou canal de venda (PDV x Delivery).Submódulo 2.5: Conciliação Bancária e de Cartões (TEF/Adquirentes)Funções:Importação de arquivos extratos bancários .OFX.Conciliação automática de vendas em cartão contra o extrato das adquirentes (Stone, PagSeguro, Rede, Cielo), identificando taxas cobradas indevidamente e antecipações.Módulo 3: Gestão de Caixas (Frente de Loja)Submódulo 3.1: Abertura, Operação e TurnosFunções:Controle de fundos de troco (suprimento inicial).Troca de operador com transferência de responsabilidade individual por caixa.Submódulo 3.2: Fechamento Cego e AuditoriaFunções:Fechamento Cego: O operador declara os valores físicos sem ver o valor do sistema.Apontamento automático de quebra de caixa (sobra ou falta de dinheiro) e geração de lançamento para acerto do operador.Submódulo 3.3: Sangrias Dinâmicas e SegurançaFunções:Alertas na tela do caixa ao atingir o limite pré-configurado de dinheiro na gaveta.Sangria cega com impressão de comprovante e autenticação do fiscal de loja.Módulo 4: Gestão de Pessoas, Acessos e Comissões (RH / RBAC)Submódulo 4.1: Controle de Acessos Granular (RBAC)Funções:Perfis pré-configurados: Operador de Caixa, Gerente, Fiscal de Loja, Estoquista, Entregador e Contador.Permissões granulares por ação (Ex: Permitir desconto até 5%, Permitir cancelamento de item, Visualizar margem de custo).Submódulo 4.2: Comissões e MetasFunções:Regras de comissão flexíveis: Por produto específico, por categoria, por faturamento total ou por margem de lucro.Desconto de taxa de cartão/PIX no cálculo da comissão de vendedores.Submódulo 4.3: Log de Auditoria do SistemaFunções:Rastreamento imutável de todas as ações sensíveis: Quem abriu gaveta, quem cancelou venda, quem alterou preço de produto e quem deu desconto.Módulo 5: Contabilidade e Central Fiscal (SPED / SEFAZ)Submódulo 5.1: Matriz Tributária AutomatizadaFunções:Configuração unificada de NCM, CEST, Origem do Produto, CST/CSOSN, CFOP e alíquotas de ICMS, PIS, COFINS, FCP e IPI.Tratamento para Substituição Tributária (ICMS-ST) e Regime de Isenção/Monofásico de PIS/COFINS.Submódulo 5.2: Emissão e Contingência FiscalFunções:Emissão em milissegundos de NFC-e (modelo 65) e NF-e (modelo 55).Gerenciador de contingência offline automática (Impressão do QR-Code NFC-e offline e fila de transmissão via Redis).Submódulo 5.3: Geração de Arquivos Fiscais e SPEDFunções:Geração e validação do SPED Fiscal (EFD ICMS/IPI) e SPED Contribuições.Compactação e exportação em lote de XMLs emitidos e recebidos organizados por mês/ano para contabilidade.Módulo 6: Vendas Omnichannel e PDV RápidoSubmódulo 6.1: Frente de Caixa (Checkout)Funções:Pesquisa ultra-rápida por código de barras, descrição com autocompletar, código interno e tecla de atalho (F1).Leitura direta de etiquetas de balança pesável (Leitura de EAN-13 iniciado com '2').Identificação de CPF/CNPJ do consumidor no cupom fiscal conforme exigências estaduais.Submódulo 6.2: Motor de Promoções e DescontosFunções:Desconto progressivo por quantidade (Ex: 1 un por R$ 5,00 / a partir de 10 un por R$ 4,20).Promoção "Leve X Pague Y" e Combos Atacadistas.Descontos vinculados ao programa de fidelidade do cliente.Módulo 7: Central de Delivery e Operação LogísticaSubmódulo 7.1: Portal de Pedidos Online do ClienteFunções:Apresentação com alternância de tema (Dark/Light Mode).Verificação automática de CEP/Raio de entrega com cálculo de frete dinâmico.Opção de pagamento online (PIX Gerado com Webhook de confirmação instantânea) ou na entrega.Submódulo 7.2: Kanban e Despacho de PedidosFunções:Gestão visual de status: Aguardando Aprovação $\rightarrow$ Em Separação $\rightarrow$ Aguardando Entregador $\rightarrow$ Em Trânsito $\rightarrow$ Concluído.Impressão automática da via de separação/cozinha ao aprovar o pedido.Submódulo 7.3: Roteirização do EntregadorFunções:Algoritmo de otimização de rota para agrupamento de múltiplos pedidos na mesma região.Atribuição de entregadores cadastrados ou serviços de entrega parceiros.Validação de segurança: Exigência de PIN de 4 dígitos informado pelo cliente no momento da entrega.Módulo 8: CRM, Clientes e FidelidadeSubmódulo 8.1: Gestão de Clientes e Hábitos de CompraFunções:Histórico unificado de compras presenciais (PDV) e online (Delivery).Ticket médio individual, frequência de visita e produtos favoritos.Submódulo 8.2: Cashback e Clube de PontosFunções:Definição de porcentagem de cashback acumulada por real gasto.Abatimento do saldo acumulado direto na tela do caixa ou no checkout do delivery.4. Uso dos Recursos Nativos do PHP 8.4O PHP 8.4 simplifica a escrita das regras de negócio do ERP e reduz boilerplate:Property HooksCálculo dinâmico de margens de lucro, totais de pedidos e substituição tributária diretamente na declaração da propriedade:final class ProdutoPreco
+{
+    public float $precoCusto;
+    public float $margemLucroPercentual;
+
+    // Hook de propriedade para calcular o preço de venda automaticamente
+    public float $precoVendaCalculado {
+        get => round($this->precoCusto * (1 + ($this->margemLucroPercentual / 100)), 2);
+    }
+}
+Asymmetric Visibility (public private(set))Garante imutabilidade externa dos modelos do ERP sem a necessidade de getters repetitivos:final class MovimentacaoEstoque
+{
+    public private(set) string $produtoId;
+    public private(set) float $quantidadeAnterior;
+    public private(set) float $quantidadeMovimentada;
+    public private(set) float $quantidadePosterior;
+
+    public function __construct(string $produtoId, float $atual, float $delta)
+    {
+        $this->produtoId = $produtoId;
+        $this->quantidadeAnterior = $atual;
+        $this->quantidadeMovimentada = $delta;
+        $this->quantidadePosterior = $atual + $delta;
+    }
+}
+New HTML5 Parser (\Dom\HTMLDocument)O PHP 8.4 traz um novo parser nativo de HTML5 compatível com as especificações W3C. Ele é utilizado no módulo fiscal e de scraping para extração e sanitização automática de etiquetas, catálogos digitais e importação de XMLs/DANFE:use Dom\HTMLDocument;
+
+$dom = HTMLDocument::createFromString($htmlContent, LIBXML_NOERROR);
+$precos = $dom->querySelectorAll('.preco-produto');
+5. Modelagem de Banco de Dados MySQL (Otimizada para Alta Performance Remota)-- 1. EMPRESAS / FILIAIS (Multi-loja)
+CREATE TABLE empresas (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    razao_social VARCHAR(150) NOT NULL,
+    nome_fantasia VARCHAR(150) NOT NULL,
+    cnpj VARCHAR(14) UNIQUE NOT NULL,
+    inscricao_estadual VARCHAR(20) NULL,
+    regime_tributario ENUM('SIMPLES_NACIONAL', 'LUCRO_PRESUMIDO', 'LUCRO_REAL') DEFAULT 'SIMPLES_NACIONAL',
+    ativo BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2. CADASTRO UNIFICADO DE PRODUTOS
+CREATE TABLE produtos (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    codigo_barras VARCHAR(14) NULL,
+    codigo_interno VARCHAR(30) NOT NULL,
+    nome VARCHAR(150) NOT NULL,
+    categoria_id BIGINT UNSIGNED NULL,
+    unidade_medida_padrao ENUM('UN', 'KG', 'G', 'CX', 'FD', 'L', 'M2') DEFAULT 'UN',
+    preco_custo DECIMAL(12, 4) NOT NULL DEFAULT 0.0000,
+    preco_venda DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    margem_lucro DECIMAL(5, 2) DEFAULT 0.00,
+    estoque_atual DECIMAL(12, 3) NOT NULL DEFAULT 0.000,
+    estoque_minimo DECIMAL(12, 3) DEFAULT 0.000,
+    permite_fracionado BOOLEAN DEFAULT FALSE,
+    ncm VARCHAR(8) NOT NULL,
+    cest VARCHAR(7) NULL,
+    cfop_padrao VARCHAR(4) NOT NULL DEFAULT '5102',
+    icms_cst_csosn VARCHAR(4) NOT NULL DEFAULT '102',
+    ativo BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (empresa_id) REFERENCES empresas(id),
+    UNIQUE KEY uk_empresa_codigo (empresa_id, codigo_interno),
+    INDEX idx_busca_rapida (empresa_id, codigo_barras, ativo)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 3. FATOR DE CONVERSÃO DE UNIDADES (Ex: Caixa com 24 UN)
+CREATE TABLE produto_embalagens (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    produto_id BIGINT UNSIGNED NOT NULL,
+    codigo_barras_embalagem VARCHAR(14) UNIQUE NULL,
+    descricao_embalagem VARCHAR(50) NOT NULL COMMENT 'Ex: CAIXA C/ 12, FARDO C/ 24',
+    fator_conversao DECIMAL(12, 4) NOT NULL COMMENT 'Multiplicador para a unidade padrão',
+    preco_venda_embalagem DECIMAL(12, 2) NOT NULL,
+    FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4. MOVIMENTAÇÃO DE ESTOQUE E PERDAS
+CREATE TABLE estoque_movimentacoes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    produto_id BIGINT UNSIGNED NOT NULL,
+    tipo ENUM('ENTRADA_COMPRA', 'VENDA_PDV', 'VENDA_DELIVERY', 'PERDA_AVARIA', 'PERDA_VENCIMENTO', 'AJUSTE_INVENTARIO') NOT NULL,
+    quantidade DECIMAL(12, 3) NOT NULL,
+    quantidade_anterior DECIMAL(12, 3) NOT NULL,
+    quantidade_posterior DECIMAL(12, 3) NOT NULL,
+    origem_id BIGINT UNSIGNED NULL COMMENT 'ID da Venda, NF-e ou Perda',
+    usuario_id BIGINT UNSIGNED NOT NULL,
+    observacao VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (produto_id) REFERENCES produtos(id),
+    INDEX idx_produto_data (produto_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. SESSOES DE CAIXA (GESTÃO DE CAIXA)
+CREATE TABLE caixa_sessoes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    operador_id BIGINT UNSIGNED NOT NULL,
+    valor_abertura DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    valor_fechamento_informado DECIMAL(12, 2) NULL,
+    valor_fechamento_calculado DECIMAL(12, 2) NULL,
+    diferenca_quebra DECIMAL(12, 2) NULL,
+    status ENUM('ABERTO', 'FECHADO', 'EM_AUDITORIA') DEFAULT 'ABERTO',
+    data_abertura TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    data_fechamento TIMESTAMP NULL,
+    INDEX idx_operador_status (operador_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 6. VENDAS DO PDV (PDV / CHECKOUT)
+CREATE TABLE vendas (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    uuid_local VARCHAR(36) UNIQUE NOT NULL COMMENT 'UUID gerado pelo PWA Offline',
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    caixa_sessao_id BIGINT UNSIGNED NOT NULL,
+    cliente_id BIGINT UNSIGNED NULL,
+    valor_subtotal DECIMAL(12, 2) NOT NULL,
+    valor_desconto DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    valor_total DECIMAL(12, 2) NOT NULL,
+    status ENUM('CONCLUIDA', 'CANCELADA', 'EM_CONTINGENCIA') DEFAULT 'CONCLUIDA',
+    chave_nfce VARCHAR(44) NULL,
+    xml_nfce_url VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (caixa_sessao_id) REFERENCES caixa_sessoes(id),
+    INDEX idx_vendas_data (empresa_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 7. ITENS DA VENDA
+CREATE TABLE venda_itens (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    venda_id BIGINT UNSIGNED NOT NULL,
+    produto_id BIGINT UNSIGNED NOT NULL,
+    quantidade DECIMAL(12, 3) NOT NULL,
+    preco_unitario DECIMAL(12, 2) NOT NULL,
+    desconto DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    valor_total DECIMAL(12, 2) NOT NULL,
+    FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE,
+    FOREIGN KEY (produto_id) REFERENCES produtos(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. PEDIDOS DE DELIVERY
+CREATE TABLE pedidos_delivery (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    cliente_id BIGINT UNSIGNED NOT NULL,
+    entregador_id BIGINT UNSIGNED NULL,
+    status ENUM('RECEBIDO', 'EM_PREPARACAO', 'AGUARDANDO_ENTREGADOR', 'EM_TRANSITO', 'ENTREGUE', 'CANCELADO') DEFAULT 'RECEBIDO',
+    valor_subtotal DECIMAL(12, 2) NOT NULL,
+    taxa_entrega DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    valor_total DECIMAL(12, 2) NOT NULL,
+    forma_pagamento ENUM('PIX_ONLINE', 'CARTAO_ENTREGA', 'DINHEIRO') NOT NULL,
+    troco_para DECIMAL(12, 2) NULL,
+    pin_confirmacao VARCHAR(4) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_status_delivery (empresa_id, status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. FINANCEIRO - CONTAS A PAGAR / RECEBER
+CREATE TABLE contas_financeiras (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    empresa_id BIGINT UNSIGNED NOT NULL,
+    tipo ENUM('PAGAR', 'RECEBER') NOT NULL,
+    pessoa_id BIGINT UNSIGNED NOT NULL COMMENT 'Fornecedor ou Cliente',
+    descricao VARCHAR(150) NOT NULL,
+    valor DECIMAL(12, 2) NOT NULL,
+    valor_pago DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    data_vencimento DATE NOT NULL,
+    data_pagamento DATE NULL,
+    status ENUM('PENDENTE', 'PARCIAL', 'PAGO', 'CANCELADO') DEFAULT 'PENDENTE',
+    categoria_dre VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_vencimento (empresa_id, tipo, data_vencimento, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+6. Código Técnico em PHP 8.4 NativoImportador de XML da SEFAZ com Conversão de Fardo para UnidadeEste serviço lê o XML da Nota Fiscal de Compra, converte automaticamente embalagens em lote para unidades de gôndola e dá entrada no contas a pagar:<?php
+
+namespace App\Services\Fiscal;
+
+use App\Domain\Entities\Produto;
+
+final class ImportadorXMLService
+{
+    public function processarXMLCompra(string $xmlContent, int $empresaId, int $usuarioId): array
+    {
+        $xml = simplexml_load_string($xmlContent);
+        if (!$xml) {
+            throw new \InvalidArgumentException("Arquivo XML inválido ou corrompido.");
+        }
+
+        $chaveNFe = (string) $xml->NFe->infNFe->attributes()->Id;
+        $fornecedorCNPJ = (string) $xml->NFe->infNFe->emit->CNPJ;
+        $itensProcessados = [];
+
+        foreach ($xml->NFe->infNFe->det as $item) {
+            $codigoFornecedor = (string) $item->prod->cProd;
+            $nomeProduto = (string) $item->prod->xProd;
+            $qtdComprada = (float) $item->prod->qCom;
+            $valorUnitarioCompra = (float) $item->prod->vUnCom;
+            $unidadeComprada = strtoupper((string) $item->prod->uCom);
+
+            // Regra de Conversão de Unidades (Exemplo: Caixa C/ 24 vira 24 unidades)
+            $fatorConversao = $this->obterFatorConversao($unidadeComprada);
+            $quantidadeEstoqueReal = $qtdComprada * $fatorConversao;
+            $custoUnitarioReal = $valorUnitarioCompra / $fatorConversao;
+
+            $itensProcessados[] = [
+                'codigo_fornecedor' => $codigoFornecedor,
+                'nome' => $nomeProduto,
+                'qtd_entrada' => $quantidadeEstoqueReal,
+                'custo_unitario' => round($custoUnitarioReal, 4),
+                'fator_aplicado' => $fatorConversao
+            ];
+        }
+
+        return [
+            'status' => 'SUCESSO',
+            'chave_nfe' => $chaveNFe,
+            'itens_convertidos' => $itensProcessados
+        ];
+    }
+
+    private function obterFatorConversao(string $unidade): float
+    {
+        return match ($unidade) {
+            'CX12', 'CX-12' => 12.0,
+            'CX24', 'CX-24', 'FD24' => 24.0,
+            'CX50' => 50.0,
+            'FD10', 'CX10' => 10.0,
+            default => 1.0,
+        };
+    }
+}
+Sincronizador de Vendas Offline (PWA -> PHP 8.4 -> MySQL)Serviço de alta performance para receber pacotes de cupons emitidos off-line pelo PDV local:<?php
+
+namespace App\Services\PDV;
+
+use PDO;
+use Exception;
+
+final class SincronizadorPDVService
+{
+    public function __construct(private PDO $pdo) {}
+
+    public function processarBatchVendas(array $vendasPayload): array
+    {
+        $resultados = ['processados' => 0, 'erros' => []];
+
+        $this->pdo->beginTransaction();
+        try {
+            $stmtVenda = $this->pdo->prepare("
+                INSERT INTO vendas (uuid_local, empresa_id, caixa_sessao_id, valor_subtotal, valor_desconto, valor_total, status)
+                VALUES (:uuid, :empresa_id, :sessao_id, :subtotal, :desconto, :total, 'CONCLUIDA')
+            ");
+
+            $stmtItem = $this->pdo->prepare("
+                INSERT INTO venda_itens (venda_id, produto_id, quantidade, preco_unitario, desconto, valor_total)
+                VALUES (:venda_id, :produto_id, :qtd, :preco, :desconto, :total)
+            ");
+
+            $stmtEstoque = $this->pdo->prepare("
+                UPDATE produtos SET estoque_atual = estoque_atual - :qtd WHERE id = :produto_id
+            ");
+
+            foreach ($vendasPayload as $venda) {
+                $stmtVenda->execute([
+                    ':uuid' => $venda['uuid_local'],
+                    ':empresa_id' => $venda['empresa_id'],
+                    ':sessao_id' => $venda['caixa_sessao_id'],
+                    ':subtotal' => $venda['valor_subtotal'],
+                    ':desconto' => $venda['valor_desconto'] ?? 0.0,
+                    ':total' => $venda['valor_total']
+                ]);
+
+                $vendaId = $this->pdo->lastInsertId();
+
+                foreach ($venda['itens'] as $item) {
+                    $stmtItem->execute([
+                        ':venda_id' => $vendaId,
+                        ':produto_id' => $item['produto_id'],
+                        ':qtd' => $item['quantidade'],
+                        ':preco' => $item['preco_unitario'],
+                        ':desconto' => $item['desconto'] ?? 0.0,
+                        ':total' => ($item['quantidade'] * $item['preco_unitario']) - ($item['desconto'] ?? 0.0)
+                    ]);
+
+                    // Baixa imediata de estoque
+                    $stmtEstoque->execute([
+                        ':qtd' => $item['quantidade'],
+                        ':produto_id' => $item['produto_id']
+                    ]);
+                }
+                $resultados['processados']++;
+            }
+
+            $this->pdo->commit();
+        } catch (Exception $e) {
+            $this->pdo->rollBack();
+            $resultados['erros'][] = $e->getMessage();
+        }
+
+        return $resultados;
+    }
+}
+7. Recursos Operacionais do VarejoDecodificação de Etiquetas EAN-13 de BalançaPara produtos pesados no açougue, padaria ou hortifrúti, as balanças imprimem códigos iniciados com o dígito 2. O PDV interpreta dinamicamente no front-end e envia os valores tratados:Padrão EAN-13 de Balança: 2 + CCCCC (Código do Produto com 5 dígitos) + VVVVV (Valor total ou Peso com 5 dígitos) + D (Dígito Verificador).Exemplo: 2000450001550 $\rightarrow$ Produto ID 00045, R$ 15,50 total. O sistema calcula a quantidade dividindo R$ 15,50 pelo preço por quilo do cadastro.Protocolo de Contingência Fiscal NFC-eSe a conexão com a SEFAZ cair, o caixa emite o Cupom em Contingência Offline (TPEmis = 9).O XML é assinado com o Certificado Digital A1 armazenado localmente no caixa ou na memória do navegador.A impressão do QR-Code de contingência é gerada na hora.Assim que a conexão com a internet ou SEFAZ restabelece, o worker em PHP 8.4 processa a fila no Redis e envia o lote de XMLs pendentes.8. Mapeamento e Detalhamento Obrigatório das Telas por MóduloInterface 1: Painel Administrativo (Web)1. Módulo de Estoque e SuprimentosTela 1.1: Dashboard de Estoque e Inteligência de ProdutosObrigação: Cards com KPIs (Valor total do estoque a custo e a venda, total de SKUs ativos, total de itens em estoque crítico/mínimo e alertas de produtos a vencer em $30/15/7$ dias). Gráfico da Curva ABC (produtos mais rentáveis x produtos de maior giro). Tabela de últimos alertas emitidos.Tela 1.2: Catálogo e Listagem de ProdutosObrigação: Tabela dinâmica com paginação, filtros por categoria, marca, status (ativo/inativo) e busca rápida por nome/código de barras. Colunas exibindo imagem thumb, código interno, EAN, nome, categoria, preço custo, preço venda, estoque atual e badge de status. Botões para "Novo Produto", "Ações em Lote" e ações individuais (Editar, Duplicar, Inativar, Ver Histórico).Tela 1.3: Form de Cadastro e Edição de ProdutoObrigação: Abas organizadas:Dados Gerais: Nome, Código Interno, EAN-13/14, Unidade Medida, Categoria, Marca, Permite Fracionado.Precificação: Preço Custo, Margem %, Preço Venda, Preço Atacado por Qtd Mínima, Preço Delivery.Embalagens & Fatores: Grid para adicionar conversão (Ex: Caixa com 24, EAN da Caixa, Preço Caixa).Fiscal & Tributário: NCM, CEST, Origem, CST/CSOSN ICMS, CFOP Padrão, CST PIS/COFINS.Estoque & Lote: Estoque Mínimo/Máximo, Exige Lote/Validade no Caixa.Tela 1.4: Gestão de Lotes e Vencimentos (FEFO)Obrigação: Tabela de controle de lotes agrupada por vencimento. Destaque visual colorido para produtos vencidos (vermelho), próximos ao vencimento (amarelo) e ok (verde). Ação direta de "Aplicar Desconto de Liquidação" ou "Transferir para Perdas".Tela 1.5: Entrada por XML de Fornecedor / NFe de CompraObrigação: Zoneamento para upload/arraste de arquivos XML. Tela de conciliação: De/Para do código do fornecedor para o produto interno, aplicação de fator de conversão automática, simulação do novo preço de custo unitário com rateio de frete e opção de lançar automaticamente o Contas a Pagar.Tela 1.6: Central de Avarias, Perdas e DescartesObrigação: Form para registrar perda de mercadoria. Campos: Produto, Quantidade, Motivo (Avaria, Vencimento, Furto, Degustação), Foto da Avaria (opcional), Observação. Botão para "Gerar Nota Fiscal de Baixa/Descarte" e "Baixar Estoque".Tela 1.7: Gestão de Inventário e ColetaObrigação: Cadastro de nova sessão de inventário. Exibição das contagens efetuadas pelos coletores/PWA em tempo real. Tabela comparativa: Estoque Sistema x Estoque Contado x Divergência (Valor e %). Botão de aprovação do supervisor com ajuste automático no banco.2. Módulo Financeiro e ControladoriaTela 2.1: Central de Contas a PagarObrigação: Calendário/Grid de compromissos financeiros. Filtros por período, fornecedor, status. Lista de títulos com valor, vencimento, retenções e forma de pagamento. Botões de "Dar Baixa/Pagar", "Baixa Parcial", "Anexar Comprovante PDF".Tela 2.2: Central de Contas a Receber e Crediário (Carnê)Obrigação: Painel de faturamentos e crediário da loja. Busca por cliente/CPF. Detalhamento de parcelas, juros de mora acumulados. Ação de "Emitir Carnê em PDF", "Enviar Lembrete por WhatsApp" e "Receber Parcela/Total".Tela 2.3: Fluxo de Caixa ProjetadoObrigação: Gráfico diário/mensal de linhas acumuladas comparando Entradas Previstas x Saídas Previstas x Saldo Real. Tabela analítica diária dos próximos $30/60/90$ dias.Tela 2.4: Demonstrativo do Resultado do Exercício (DRE Gerencial)Obrigação: Tabela estruturada DRE no padrão contábil: Receita Bruta $\rightarrow$ Deduções/Impostos $\rightarrow$ Receita Líquida $\rightarrow$ CMV $\rightarrow$ Margem Bruta $\rightarrow$ Despesas Operacionais $\rightarrow$ EBITDA $\rightarrow$ Lucro Líquido. Filtro por mês/ano, centro de custo e canal de venda.Tela 2.5: Conciliação Bancária e TEF/CartõesObrigação: Importador .OFX. Tabela lado a lado: Extrato do Banco x Lançamentos do ERP. Match automático. Conciliação de adquirentes comparando vendas no PDV x repasse no banco.3. Módulo de Gestão de Caixas e Frente de LojaTela 3.1: Cockpit e Auditoria de Sessões de CaixasObrigação: Grid visual de todos os caixas da loja em tempo real. Cards indicando: Número do Caixa, Operador, Status, Valor em Dinheiro, Última Sangria e Total Vendido no Turno.Tela 3.2: Detalhes do Fechamento Cego e QuebrasObrigação: Relatório de fechamento por turno. Exibição da declaração do operador x valor apurado no sistema. Campo destacado de "Sobra de Caixa" ou "Quebra de Caixa". Botão de "Aprovar Fechamento", "Lançar Quebra no Salário" ou "Pedir Recontagem".4. Módulo de Pessoas, RH e PermissõesTela 4.1: Gestão de Colaboradores e PerfisObrigação: Tabela de usuários. Form de cadastro com vínculo de cargo. Seleção de permissões no modelo Matriz RBAC (checkboxes para cada ação do sistema).Tela 4.2: Apuração de Comissões e MetasObrigação: Painel de desempenho por vendedor/atendente. Cálculo de comissão acumulada por período com discriminativo de deduções (ex: taxas de cartão descontadas).Tela 4.3: Trilha e Audit Log de SistemaObrigação: Tabela imutável de logs. Filtro por usuário, data, ação e IP. Registro detalhado com Log de Auditoria: Ex: "Operador João cancelou o item Biscoito na Venda #1042 às 14:32".5. Módulo Contábil e FiscalTela 5.1: Matriz de Configuração TributáriaObrigação: Cadastro unificado das regras fiscais. Mapeamento por NCM: alíquotas de ICMS próprio, ICMS-ST, PIS, COFINS, IPI e códigos CST/CSOSN correspondentes para Simples Nacional ou Lucro Presumido/Real.Tela 5.2: Monitor de Emissão Fiscal e ContingênciaObrigação: Painel com status de conexão junto à SEFAZ. Lista de NF-e e NFC-e emitidas. Aba "Fila de Contingência": Cupons emitidos offline aguardando transmissão, com botão para "Forçar Retransmissão em Lote".Tela 5.3: Central de Exportação SPED e Fechamento MensalObrigação: Gerador de arquivos fiscais oficiais. Seleção do mês/ano e tipo (SPED Fiscal EFD, SPED Contribuições). Botão para "Download do Pacote de XMLs do Mês (.ZIP)".Interface 2: PDV & Central de Delivery (Checkout)Tela 1: Checkout / Frente de Caixa PrincipalObrigação: Interface full-screen otimizada para monitor/touchscreen.Painel Esquerdo: Tabela de itens da venda atual (Subtotal, Qtd, Preço Un, Total, Botão Cancelar Item).Painel Direito Superior: Display gigante do valor total acumulado, foto do último produto bipado e descrição.Painel Direito Inferior: Campo de entrada rápida para bipar EAN, digitar código interno ou pesquisar por nome. Legenda de atalhos do teclado (F1 Pesquisa de Produtos, F2 CPF no Cupom, F4 Desconto, F5 Pagamento, F8 Cancelar Venda, F10 Sangria).Tela 2: Modal / Interface de Pagamento do PDVObrigação: Seleção de formas de pagamento combinadas (Dinheiro, Cartão Crédito, Cartão Débito, PIX QR Code na tela, Crediário/Convênio). Campo para calcular troco automático em dinheiro. Integração nativa com PINPad para chamadas TEF.Tela 3: Kanban da Central de Delivery no CaixaObrigação: Quadro visual em 5 colunas: Novos Pedidos (Pisca/Alerta Sonoro), Em Separação/Cozinha, Aguardando Entregador, Em Trânsito, Entregues. Botões para aprovar, imprimir via de separação, atribuir entregador ou cancelar.Tela 4: Modal de Sangria e Suprimento de GavetaObrigação: Formulário rápido por atalho. Campo para valor, motivo e leitura obrigatória de crachá/senha do fiscal de loja liberando a operação.Tela 5: Modal / Interface de Pesquisa Avançada e Consulta de Produtos no CaixaObrigação: Modal ultrarrápido acionado via tecla de atalho (F1 ou botão na tela principal do checkout) sem necessidade de uso do mouse:Campo de Busca Inteligente: Foco automático com busca por aproximação/fonética (trecho do nome/descrição, código interno, EAN-13/14, marca ou categoria).Tabela de Resultados Dinâmica: Exibição em tempo real de thumbnail, código interno, EAN, descrição completa, unidade de medida, preço de varejo unitário, tabela de preço de atacado por quantidade mínima, saldo de estoque atual na loja/filial e indicação do corredor/gôndola (localização física).Navegação 100% por Teclado: Teclas de seta (↑ e ↓) para alternar entre itens da lista e tecla Enter para selecionar e adicionar o item e a quantidade desejada diretamente ao cupom em aberto.Modo Consulta de Balcão: Alternador visual para consultar preços e estoques sem incluir o item na venda atual (útil para atender dúvidas de clientes no balcão de caixa).Badges Informativos: Destaque visual para produtos em promoção, itens com estoque crítico ou lotes próximos ao vencimento.Interface 3: Portal de Delivery do Cliente (Web / PWA)Tela 1: Home e Catálogo com Alternância de Tema (Light / Dark)Obrigação: Banner promocional rotativo. Botão fixo no topo para alternar entre Light e Dark Mode. Carrossel de categorias (Hortifrúti, Padaria, Bebidas, Mercearia). Carrossel de produtos em oferta. Campo de busca proeminente com autocomplete.Tela 2: Listagem de Produtos / DepartamentoObrigação: Filtros por faixa de preço, ordenação (mais vendidos, menor preço). Cards de produtos contendo foto, nome, preço normal, preço promocional, marcações de peso/unidade e botão de "+ Adicionar ao Carrinho" com seletor de quantidade.Tela 3: Carrinho e Modal de CheckoutObrigação: Resumo dos itens selecionados. Verificação automática de CEP e cálculo de taxa de entrega por raio. Seleção de "Entrega em Domicílio" ou "Retirada na Loja". Formulário rápido de identificação. Seleção do método de pagamento (PIX com geração imediata do QR Code e Copia e Cola, Cartão na Entrega ou Dinheiro com indicação de troco).Tela 4: Acompanhamento do Pedido em Tempo Real (SSE)Obrigação: Indicador visual de progresso (Stepper): Pedido Recebido $\rightarrow$ Em Separação $\rightarrow$ Saiu para Entrega $\rightarrow$ Concluído. Exibição do PIN de 4 dígitos. Atualização automática via Server-Sent Events.Interface 4: App do Entregador (Mobile / PWA)Tela 1: Fila de Corridas e Entregas DisponíveisObrigação: Lista de pedidos prontos para despacho na loja. Exibição do código do pedido, endereço de destino, distância total, taxa de entrega e forma de pagamento se for acertado na entrega. Botão "Aceitar Entrega / Iniciar Rota".Tela 2: Rota e Detalhes da Entrega AtualObrigação: Mapa interativo integrado com botão de atalho para "Abrir no Google Maps / Waze". Dados do cliente. Botão para "Ligar para o Cliente" ou "Enviar mensagem WhatsApp". Indicador de valor a ser cobrado na entrega (se pendente).Tela 3: Validação e Conclusão da EntregaObrigação: Campo obrigatório para digitação do PIN de 4 dígitos fornecido pelo cliente para liberar a conclusão. Opção alternativa de captura de foto do comprovante/assinatura na tela em touch. Botão "Finalizar Entrega".Tela 4: Extrato Diário do EntregadorObrigação: Resumo do turno do entregador. Quantidade de entregas realizadas no dia, valor acumulado de taxas a receber e total de dinheiro físico arrecadado na rua que precisa ser prestado conta ao caixa da loja.9. Especificação de Design UI/UX, Navegação, Menus e Submenus (Padrão Google Material Design 3)Diretrizes de UI/UX e Design System (Light / Dark Mode Native)O sistema adota os princípios do Google Material Design 3 (Material You), combinando minimalismo visual, alta legibilidade, densidade de dados ajustável e transições fluidas sem sobrecarregar o renderizador do navegador.System Tokens & Paleta de Cores (CSS Custom Properties)/* Palette Tokens - Google Material 3 Inspired */
+:root {
+  /* Light Theme Defaults */
+  --bg-primary: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #F1F5F9;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #94A3B8;
+  --border-color: #E2E8F0;
+  
+  --color-primary: #1A73E8; /* Google Blue */
+  --color-primary-hover: #1557B0;
+  --color-success: #137333; /* Material Green */
+  --color-warning: #E37400; /* Material Orange */
+  --color-error: #D93025;   /* Material Red */
+  
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.05);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+}
+
+[data-theme="dark"] {
+  /* Dark Theme Overrides (AMOLED / Deep Dark) */
+  --bg-primary: #121212;
+  --bg-surface: #1E1E1E;
+  --bg-surface-elevated: #2C2C2C;
+  --text-primary: #E8EAED;
+  --text-secondary: #9AA0A6;
+  --text-muted: #5F6368;
+  --border-color: #2D3748;
+  
+  --color-primary: #8AB4F8; /* Light Blue for Dark BG */
+  --color-primary-hover: #AECBFA;
+  --color-success: #81C995;
+  --color-warning: #FDD663;
+  --color-error: #F28B82;
+  
+  --shadow-sm: 0 1px 3px rgba(0,0,0,0.3);
+  --shadow-md: 0 4px 16px rgba(0,0,0,0.5);
+}
+Princípios de Experiência do Usuário (UX)Baixa Carga Cognitiva: Telas administrativas utilizam arquitetura de cards limpos, espaçamento generoso ($8\text{px}$ grid system) e tipografia hierárquica clara (Inter / Roboto).Navegação Keyboard-First no Caixa: Atalhos visíveis com suporte completo a tecleamento sem toque no mouse (F1 a F12, TAB, ESC, ENTER).Skeleton Loading & Micro-interações: Substituição de spinners convencionais por Skeleton Screens animados durante requisições assíncronas ao servidor MySQL na Hostoo.Command Palette Global (Ctrl + K / Cmd + K): Modal flutuante estilo buscador inteligente para saltar direto para qualquer tela, produto ou ação sem navegar manualmente pelos menus.Responsividade Adaptativa:Desktop ($>1024\text{px}$): Sidebar expandida fixada à esquerda com data tables densas.Tablet ($768\text{px} - 1023\text{px}$): Sidebar retrátil (ícones), grids de 2 colunas.Mobile ($<767\text{px}$): Navigation Bar inferior no app do entregador e delivery cliente, menus em gaveta (Drawer).Arquitetura de Navegação, Menus e Submenus (Painel Admin Web)A estrutura de menus da barra lateral (Sidebar) é categorizada de forma lógica e alinhada aos módulos do sistema.┌────────────────────────────────────────────────────────────────────────┐
+│  [ERP OMNICHANNEL]   🔍 Buscar tela ou comando (Ctrl + K)     🌙/☀️  👤 │
+├───────────────┬────────────────────────────────────────────────────────┤
+│               │                                                        │
+│ 📊 Dashboard  │  [ Conteúdo da Tela Selecionada ]                      │
+│               │                                                        │
+│ 📦 Estoque  ▼ │                                                        │
+│   • Produtos  │                                                        │
+│   • Lotes     │                                                        │
+│   • XML Input │                                                        │
+│               │                                                        │
+│ 💰 Financeiro▼│                                                        │
+│   • A Pagar   │                                                        │
+│   • A Receber │                                                        │
+│               │                                                        │
+└───────────────┴────────────────────────────────────────────────────────┘
+Árvore de Menus e Submenus1. 📊 Dashboard Central
+   - Visão Geral Executiva (KPIs de vendas, margem, alertas e caixas)
+
+2. 📦 Gestão de Estoque & Suprimentos
+   - Catálogo de Produtos (Listagem, Cadastro e Variações)
+   - Controle de Lotes & Validades (FEFO)
+   - Entrada por XML (Importador SEFAZ)
+   - Avarias & Perdas (Lançamento e Notas de Descarte)
+   - Inventário & Coleta (Contagem e Ajuste Automático)
+   - Sugestão de Compras (Ponto de Pedido e Curva ABC)
+
+3. 💰 Financeiro & Controladoria
+   - Contas a Pagar (Agendamento, Baixas e Anexos)
+   - Contas a Receber & Crediário (Carnês e Régua de Cobrança)
+   - Fluxo de Caixa (Visão Diária e Projetada)
+   - DRE Gerencial (Demonstrativo Contábil por Canal/Filial)
+   - Conciliação Bancária & Cartões (OFX e Adquirentes TEF)
+
+4. 🖥️ Gestão de Caixas (Frente de Loja)
+   - Cockpit de Caixas (Status dos Caixas em Tempo Real)
+   - Fechamento Cego & Audit (Conferência de Quebras)
+   - Sangrias & Suprimentos (Histórico e Liberações)
+
+5. 👥 Pessoas, RH & Acessos
+   - Colaboradores & Perfis (Cadastro e Vínculos)
+   - Matriz de Permissões RBAC (Controle Granular)
+   - Comissões & Metas (Cálculo e Regras)
+   - Audit Log (Trilha de Auditoria Imutável)
+
+6. 🏛️ Fiscal & Contabilidade
+   - Matriz Tributária (Regras NCM, ICMS, PIS/COFINS)
+   - Monitor SEFAZ & Contingência (Fila de NFC-e/NF-e)
+   - Central SPED & XMLs (Exportação Mensal em Lote)
+
+7. ⚡ Vendas & Checkout
+   - Abrir Tela do PDV (Atalho direto em nova janela full-screen)
+   - Motor de Promoções (Descontos Progressivos e Combos)
+
+8. 🛵 Delivery & Operação Logística
+   - Kanban de Despacho (Gestão de Pedidos do Delivery)
+   - Roteirização & Entregadores (Gestão de Frota e PINs)
+   - Configurações do Portal Delivery (Banners, Horários e Bairros)
+
+9. 🤝 CRM & Fidelidade
+   - Base de Clientes (Hábitos de Compra e Histórico)
+   - Clube de Pontos & Cashback (Regras de Acúmulo e Resgate)
+
+10. ⚙️ Configurações do Sistema
+    - Dados da Empresa / Filiais (Multi-loja)
+    - Impressoras & Agente Local (IPs e Portas Seriais)
+    - Integrações API & Webhooks
+10. Roadmap de ImplementaçãoFase 1 (Infraestrutura): Instalação do PHP 8.4 na Hostoo, configuração do Redis para filas, criação do banco de dados MySQL otimizado.Fase 2 (Core & Estoque): Desenvolvimento do cadastro de produtos, importação de XML da SEFAZ, conversão automática de embalagens e relatórios de estoque.Fase 3 (PDV Offline-First): Construção da SPA do Caixa com IndexedDB/Dexie.js, sincronização assíncrona em PHP e integração com agente local de impressora/balança.Fase 4 (Delivery & Entregadores): Interface do cliente (Light/Dark mode), Kanban do caixa, app do entregador com PIN de validação e alertas em tempo real via SSE.Fase 5 (Financeiro & SPED): DRE gerencial, contas a pagar/receber, fechamento cego de caixa e exportação dos arquivos fiscais em lote.Fase 6 (UI/UX System & Design Tokens): Aplicação dos tokens do Google Material Design 3, menu interativo com suporte a Ctrl + K, temas Dark/Light e responsividade completa.
